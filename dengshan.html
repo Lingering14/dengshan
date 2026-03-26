@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>登山活动打卡系统</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
+    <style>
+        body { font-family: system-ui; }
+    </style>
+</head>
+<body class="bg-gray-100 m-0">
+    <nav class="bg-green-700 text-white p-4 flex justify-center gap-3">
+        <button onclick="go('scan')" class="px-4 py-2 bg-white text-green-700 rounded font-bold">打卡</button>
+        <button onclick="go('admin')" class="px-4 py-2 bg-white text-green-700 rounded font-bold">数据</button>
+        <button onclick="go('qrcode')" class="px-4 py-2 bg-white text-green-700 rounded font-bold">登山码</button>
+    </nav>
+
+    <div class="max-w-4xl mx-auto p-4">
+        <!-- 打卡页面 -->
+        <div id="scan" class="page block">
+            <div class="bg-white p-6 rounded-lg shadow-md text-center max-w-sm mx-auto">
+                <h2 class="text-xl font-bold mb-4">🏔️ 登山打卡</h2>
+                <div id="pointText" class="text-lg font-semibold mb-4 text-green-700">扫描打卡点二维码</div>
+                <div id="msg" class="my-4 p-3 rounded hidden"></div>
+                <button onclick="startCheckin()" class="bg-green-700 text-white py-3 px-6 rounded w-full text-lg font-bold">✅ 确认打卡</button>
+            </div>
+        </div>
+
+        <!-- 数据页面 -->
+        <div id="admin" class="page hidden">
+            <div class="bg-white p-6 rounded-lg shadow-md">
+                <div class="flex flex-col sm:flex-row justify-between items-center gap-3 mb-4">
+                    <h2 class="text-xl font-bold">📊 打卡记录</h2>
+                    <button onclick="exportData()" class="bg-blue-600 text-white py-2 px-4 rounded font-bold">导出 Excel</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table id="table" class="w-full border-collapse"></table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 打卡二维码（密码保护） -->
+        <div id="qrcode" class="page hidden">
+            <div id="qrcodeLogin" class="bg-white p-6 rounded-lg shadow-md max-w-sm mx-auto text-center">
+                <h3 class="text-lg font-bold mb-4">🔒 查看登山码需验证密码</h3>
+                <input id="pwdInput" type="password" placeholder="请输入密码" class="border p-2 w-full mb-3 rounded">
+                <button onclick="checkPwd()" class="bg-green-700 text-white py-2 px-4 rounded w-full font-bold">确认进入</button>
+            </div>
+            <div id="qrcodeContent" class="hidden mt-6 bg-white p-6 rounded-lg shadow-md">
+                <h2 class="text-xl font-bold mb-4 text-center">🖼️ 5个打卡点二维码</h2>
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4" id="qrcodeBox"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ============== 可自行修改配置 ==============
+        const POINTS = ["起点打卡点", "1号打卡点", "2号打卡点", "3号打卡点", "终点打卡点"];
+        const ADMIN_PASSWORD = "xx157"; // 查看打卡码的密码（可修改）
+        // ===========================================
+
+        let currentPage = "scan";
+
+        // 页面切换
+        function go(page) {
+            document.querySelectorAll(".page").forEach(el => el.classList.add("hidden"));
+            document.getElementById(page).classList.remove("hidden");
+            currentPage = page;
+
+            if (page === "admin") loadTable();
+            if (page === "qrcode") {
+                document.getElementById("qrcodeContent").classList.add("hidden");
+                document.getElementById("qrcodeLogin").classList.remove("hidden");
+            }
+        }
+
+        // 获取当前打卡点
+        function getPointId() {
+            const match = location.hash.match(/#point(\d)/);
+            return match ? parseInt(match[1]) : -1;
+        }
+
+        // 消息提示
+        function showMessage(text, success = true) {
+            const el = document.getElementById("msg");
+            el.textContent = text;
+            el.className = success ? "bg-green-100 text-green-700 p-3 rounded" : "bg-red-100 text-red-700 p-3 rounded";
+            el.classList.remove("hidden");
+        }
+
+        // 获取微信昵称（本地记忆）
+        function getNick() {
+            let nick = localStorage.getItem("wx_nick");
+            if (!nick) {
+                nick = prompt("请输入你的微信昵称：", "");
+                if (!nick) nick = "参赛选手";
+                localStorage.setItem("wx_nick", nick);
+            }
+            return nick;
+        }
+
+        // 打卡
+        function startCheckin() {
+            const pid = getPointId();
+            if (pid < 0 || pid >= POINTS.length) {
+                showMessage("无效打卡点，请扫描正确二维码", false);
+                return;
+            }
+            const name = getNick();
+            const time = new Date().toLocaleString();
+            const records = JSON.parse(localStorage.getItem("records") || "[]");
+            records.push({ name, point: POINTS[pid], time });
+            localStorage.setItem("records", JSON.stringify(records));
+            showMessage("✅ 打卡成功！");
+            setTimeout(() => location.reload(), 1500);
+        }
+
+        // 加载记录表格
+        function loadTable() {
+            const list = JSON.parse(localStorage.getItem("records") || "[]");
+            const t = document.getElementById("table");
+            if (list.length === 0) {
+                t.innerHTML = "<tr><td class='p-3 text-center text-gray-500'>暂无打卡记录</td></tr>";
+                return;
+            }
+            let html = `
+            <tr class="bg-gray-100 font-bold">
+                <td class="border p-2">序号</td>
+                <td class="border p-2">微信昵称</td>
+                <td class="border p-2">打卡点</td>
+                <td class="border p-2">打卡时间</td>
+            </tr>`;
+            list.forEach((item, i) => {
+                html += `
+                <tr class="text-center">
+                    <td class="border p-2">${i+1}</td>
+                    <td class="border p-2">${item.name}</td>
+                    <td class="border p-2">${item.point}</td>
+                    <td class="border p-2">${item.time}</td>
+                </tr>`;
+            });
+            t.innerHTML = html;
+        }
+
+        // 导出Excel
+        function exportData() {
+            const list = JSON.parse(localStorage.getItem("records") || "[]");
+            if (list.length === 0) { alert("暂无数据可导出"); return; }
+            const ws = XLSX.utils.json_to_sheet(list);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "打卡记录");
+            XLSX.writeFile(wb, "登山活动打卡记录.xlsx");
+        }
+
+        // 密码验证
+        function checkPwd() {
+            const val = document.getElementById("pwdInput").value.trim();
+            if (val === ADMIN_PASSWORD) {
+                document.getElementById("qrcodeLogin").classList.add("hidden");
+                document.getElementById("qrcodeContent").classList.remove("hidden");
+                createQrcodes();
+            } else {
+                alert("密码错误！");
+            }
+        }
+
+        // 生成打卡二维码
+        function createQrcodes() {
+            const box = document.getElementById("qrcodeBox");
+            box.innerHTML = "";
+            const base = location.origin + location.pathname;
+            POINTS.forEach((name, i) => {
+                const url = base + "#point" + i;
+                const div = document.createElement("div");
+                div.className = "p-4 bg-gray-50 rounded text-center";
+                const canvas = document.createElement("canvas");
+                div.appendChild(canvas);
+                const p = document.createElement("p");
+                p.className = "mt-2 font-bold text-gray-700";
+                p.innerText = name;
+                div.appendChild(p);
+                box.appendChild(div);
+                QRCode.toCanvas(canvas, url, { width: 160 });
+            });
+        }
+
+        // 初始化
+        window.onload = () => {
+            const pid = getPointId();
+            const t = document.getElementById("pointText");
+            if (pid >= 0 && pid < POINTS.length) {
+                t.innerText = "当前打卡点：" + POINTS[pid];
+            }
+        };
+    </script>
+</body>
+</html>
